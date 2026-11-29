@@ -3,7 +3,7 @@
 # into resources/bin. Core tools must exist; optional tools are skipped with a warning.
 set -u
 
-SRC="${SRC:-/mingw64/bin}"
+SRC="${SRC:-/ucrt64/bin}"
 DEST="${DEST:-resources/bin}"
 mkdir -p "$DEST"
 
@@ -16,7 +16,7 @@ copy_tool() {
     if [ -f "$SRC/$cand.exe" ]; then
       cp -f "$SRC/$cand.exe" "$DEST/$want.exe"
       echo "copied $cand.exe as $want.exe"
-      ldd "$SRC/$cand.exe" 2>/dev/null | awk '/=> \/mingw64\//{print $3}' | sort -u | while read -r dll; do
+      ldd "$SRC/$cand.exe" 2>/dev/null | awk '/=> \/ucrt64\//{print $3}' | sort -u | while read -r dll; do
         [ -f "$DEST/$(basename "$dll")" ] || cp "$dll" "$DEST/"
       done
       return 0
