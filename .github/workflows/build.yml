@@ -26,12 +26,12 @@ jobs:
       - name: Set up MSYS2 with the device tool packages
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-libimobiledevice
-            mingw-w64-x86_64-libirecovery
-            mingw-w64-x86_64-idevicerestore
+            mingw-w64-ucrt-x86_64-libimobiledevice
+            mingw-w64-ucrt-x86_64-libirecovery
+            mingw-w64-ucrt-x86_64-idevicerestore
 
       - name: Collect device tools into resources/bin
         shell: msys2 {0}
