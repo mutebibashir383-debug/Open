@@ -1,0 +1,115 @@
+name: Build installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '0 6 1 * *'
+
+permissions:
+  contents: write
+
+# The project lives in the "Open" folder of this repository. Every "run" step starts there,
+# so paths below are written relative to it (resources/bin, dist, scripts).
+defaults:
+  run:
+    working-directory: Open
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSYS2 with the device tool packages
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-libimobiledevice
+            mingw-w64-x86_64-libirecovery
+            mingw-w64-x86_64-idevicerestore
+
+      - name: Collect device tools into resources/bin
+        shell: msys2 {0}
+        run: |
+          sed -i 's/\r$//' scripts/*.sh
+          bash scripts/collect-windows-tools.sh
+
+      - name: List the collected tools
+        shell: pwsh
+        run: Get-ChildItem -Path resources/bin | Select-Object Name, Length | Format-Table -AutoSize
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build the Windows installer
+        run: npm run dist:win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check that the tools are inside the build
+        shell: pwsh
+        run: |
+          $bin = 'dist/win-unpacked/resources/bin'
+          foreach ($tool in 'idevicerestore.exe', 'irecovery.exe', 'ideviceinfo.exe', 'idevice_id.exe') {
+            if (-not (Test-Path -Path (Join-Path $bin $tool))) { throw "Missing from the build: $tool" }
+          }
+          Get-ChildItem -Path dist | Select-Object Name, Length | Format-Table -AutoSize
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Open-windows
+          path: |
+            Open/dist/*.exe
+            Open/dist/*.exe.blockmap
+            Open/dist/latest.yml
+          if-no-files-found: error
+
+  macos:
+    name: macOS installer (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, arch: arm64 }
+          - { os: macos-15-intel, arch: x64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the device tool packages
+        run: brew install libimobiledevice libirecovery idevicerestore dylibbundler
+
+      - name: Collect device tools into resources/bin
+        run: bash scripts/collect-macos-tools.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Check the tools are in place
+        run: node scripts/check-tools.js mac
+
+      - name: Build the macOS installer
+        run: npx electron-builder --mac dmg --${{ matrix.arch }} --publish onTag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Open-mac-${{ matrix.arch }}
+          path: |
+            Open/dist/*.dmg
+            Open/dist/*.dmg.blockmap
+          if-no-files-found: error
