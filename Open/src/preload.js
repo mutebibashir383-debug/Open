@@ -4,6 +4,7 @@ ipcRenderer.on('tool-out', (_e, text) => outCb(text));
 ipcRenderer.on('fw-progress', (_e, p) => fwCb(p));
 contextBridge.exposeInMainWorld('native', {
   run: (tool, args = []) => ipcRenderer.invoke('tool', tool, args),
+  cancelTool: () => ipcRenderer.invoke('tool-cancel'),
   onOutput: cb => { outCb = cb; },
   onFwProgress: cb => { fwCb = cb; },
   pickDir: () => ipcRenderer.invoke('pick-dir'),
