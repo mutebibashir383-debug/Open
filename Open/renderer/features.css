@@ -36,6 +36,7 @@ pre{font-weight:500}
 .rc-btn:hover{background:rgba(255,255,255,.22)}
 .rc-btn.primary{background:#5E17EB;border-color:#8B5CF6}.rc-btn.primary:hover{background:#7A33F0}
 .rc-btn.danger{background:#C42B41;border-color:#ff8a98}.rc-btn.danger:hover{background:#d93a4f}
+.rc-btn:disabled{opacity:.65;cursor:wait}
 .rc-bar{height:14px;border-radius:9px;background:rgba(255,255,255,.18);overflow:hidden;margin:14px 0 8px}
 .rc-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#8B5CF6,#FF8A57);transition:width .35s}
 .rc-time{font-size:18px!important;font-weight:800!important}
