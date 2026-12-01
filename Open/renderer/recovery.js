@@ -1,7 +1,7 @@
 // Recovery Mode prompt. When the selected device is found in Recovery Mode, offer to update
 // or restore it, then show progress and the time remaining while the work runs.
 
-const RC = { dev: null, view: null, dismissed: new Set(), started: 0, smooth: null, dl: 0, inst: 0, hasDownload: false };
+const RC = { dev: null, view: null, dismissed: new Set(), started: 0, eta: null, etaAt: 0, clockTimer: null, operation: null, cancelRequested: false, dl: 0, inst: 0, hasDownload: false };
 const rcKey = d => d.ecid || d.udid || d.serial || 'device';
 const rcBox = () => $('#rcpop');
 const rcWord = () => (RC.dev && /^iPad/.test(RC.dev.product || '')) ? 'iPad' : (RC.dev && /^iPod/.test(RC.dev.product || '')) ? 'iPod' : 'iPhone';
@@ -41,17 +41,24 @@ function rcConfirm(kind) {
     .catch(() => { const el = $('#rc-ver'); if (el) el.textContent = 'the newest version'; });
 }
 
+function rcDuration(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600), minutes = Math.floor(total % 3600 / 60), remainder = total % 60;
+  return hours
+    ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
+    : `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
+}
+
 function rcTimeText(p) {
-  const elapsed = (Date.now() - RC.started) / 1000;
+  const now = Date.now(), elapsed = (now - RC.started) / 1000;
+  const wholeSeconds = Math.floor((now - RC.etaAt) / 1000);
+  if (RC.eta !== null && wholeSeconds > 0) RC.eta = Math.max(0, RC.eta - wholeSeconds);
+  if (wholeSeconds > 0) RC.etaAt += wholeSeconds * 1000;
   if (p >= 0.03 && elapsed > 5) {
-    const raw = elapsed * (1 - p) / p;
-    RC.smooth = RC.smooth == null ? raw : RC.smooth * 0.8 + raw * 0.2;
+    const estimate = Math.ceil(elapsed * (1 - p) / p);
+    RC.eta = RC.eta === null ? estimate : Math.min(RC.eta, estimate);
   }
-  if (RC.smooth == null) return 'Estimating time remaining…';
-  const s = RC.smooth;
-  if (s < 60) return 'Less than a minute remaining';
-  const m = Math.ceil(s / 60);
-  return m < 60 ? `About ${m} minute${m > 1 ? 's' : ''} remaining` : `About ${Math.floor(m / 60)} hour${m >= 120 ? 's' : ''} ${m % 60} minutes remaining`;
+  return `Elapsed ${rcDuration(elapsed)} · Remaining ${RC.eta === null ? 'estimating…' : `~${rcDuration(RC.eta)}`}`;
 }
 
 function rcProgress() {
@@ -89,23 +96,30 @@ async function rcStart() {
   if (S.devs.length > 1) return rcFail(kind, 'More than one device is connected. Disconnect the others, then try again.');
   if (!window.native) return rcFail(kind, 'Updating and restoring need the Open desktop app.');
   RC.view = { phase: 'work', kind, step: 0, version: '' };
-  RC.started = Date.now(); RC.smooth = null; RC.dl = 0; RC.inst = 0; RC.hasDownload = false;
-  rcShell(`<h2 id="rc-title">${restore ? 'Restoring' : 'Updating'} “${rcName()}”</h2><p class="rc-sub">iOS <span id="rc-ver">…</span></p><div class="rc-bar" id="rc-bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="rc-fill"></i></div><p class="rc-time" id="rc-time">Estimating time remaining…</p><ol class="rc-steps" id="rc-steps"></ol><p class="rc-note">Keep the ${rcWord()} connected. It may restart several times and show the Apple logo; this is normal.</p>`);
+  RC.started = Date.now(); RC.dl = 0; RC.inst = 0; RC.hasDownload = false;
+  RC.cancelRequested = false; RC.operation = null; RC.eta = null;
+  rcShell(`<h2 id="rc-title">${restore ? 'Restoring' : 'Updating'} “${rcName()}”</h2><p class="rc-sub">iOS <span id="rc-ver">…</span></p><div class="rc-bar" id="rc-bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="rc-fill"></i></div><p class="rc-time" id="rc-time">Elapsed 00:00 · Remaining estimating…</p><ol class="rc-steps" id="rc-steps"></ol><p class="rc-note">Keep the ${rcWord()} connected. Remaining time is an estimate and can vary with the download, USB connection, and Apple’s restore process. Cancelling during a flash may leave the device in Recovery Mode.</p><div class="rc-row">${rcBtn('rc-cancel-work', 'Cancel operation')}</div>`);
+  RC.etaAt = Date.now();
+  clearInterval(RC.clockTimer);
+  RC.clockTimer = setInterval(rcPaint, 1000);
   rcPaint();
   try {
     let fw = null;
     if (d.product) {
       try { fw = await rcLookup(); } catch (e) { throw new Error('Could not look up iOS for this model. Check your internet connection and try again.'); }
+      if (RC.cancelRequested) throw new Error('Operation cancelled by user.');
       if (!fw) throw new Error('Apple is not signing any iOS for this model right now.');
     }
     RC.view.version = fw ? fw.version : 'the newest version';
     let ipsw = null;
     if (fw) {
       native.onFwProgress(p => { if (p.total) { RC.dl = p.got / p.total; rcPaint(); } });
-      RC.hasDownload = true; RC.view.step = 1; rcPaint();
+      RC.hasDownload = true; RC.view.step = 1; RC.operation = 'download'; rcPaint();
       const got = await native.fwDownload({ url: fw.url, sha1: fw.sha1, size: fw.filesize, name: d.product + '_' + fw.version + '_' + fw.buildid + '.ipsw' });
+      RC.operation = null;
+      if (RC.cancelRequested) throw new Error('Operation cancelled by user.');
       if (!got.ok) throw new Error(got.message || 'The download did not finish.');
-      if (got.cached) RC.hasDownload = false;
+      RC.dl = 1;
       ipsw = got.path; RC.view.step = 2; rcPaint();
     }
     RC.view.step = 3; rcPaint();
@@ -114,25 +128,62 @@ async function rcStart() {
       if (hit) { RC.inst = Math.max(RC.inst, Math.min(100, +hit[1]) / 100); rcPaint(); }
     });
     const args = [...(restore ? ['-e'] : []), ...(ipsw ? [ipsw] : ['-l'])];
+    if (RC.cancelRequested) throw new Error('Operation cancelled by user.');
+    RC.operation = 'restore';
     const r = await native.run('idevicerestore', args);
+    RC.operation = null;
     if (r.missing) throw new Error('The restore tool is missing from this copy of Open. Use the installer built by GitHub, which includes it.');
     if (!r.ok) throw new Error(r.out ? r.out.slice(-400) : 'The restore tool stopped before it finished.');
+    clearInterval(RC.clockTimer);
     RC.view = { phase: 'done', kind };
     logJob(job, true, 'iOS ' + (fw ? fw.version : 'latest'), d);
     rcShell(`<h2 id="rc-title">${restore ? 'Restore' : 'Update'} finished</h2><p>The ${rcWord()} is restarting with iOS ${h(fw ? fw.version : 'the newest version')}. Leave it connected until it shows the Hello screen or the lock screen. A long Apple logo screen during the first start is normal.</p><div class="rc-row">${rcBtn('rc-done', 'Done', 'primary')}</div>`);
   } catch (e) {
-    logJob(job, false, e.message, d);
-    rcFail(kind, e.message);
+    RC.operation = null;
+    if (RC.cancelRequested) rcCancelled(kind);
+    else {
+      logJob(job, false, e.message, d);
+      rcFail(kind, e.message);
+    }
   }
 }
 
 function rcFail(kind, message) {
+  clearInterval(RC.clockTimer);
   RC.view = { phase: 'fail', kind };
   rcShell(`<h2 id="rc-title">The ${kind === 'restore' ? 'restore' : 'update'} could not be finished.</h2><p>${h(message)}</p>${explain(message)}<div class="rc-row">${rcBtn('rc-retry', 'Try again', 'primary')}${rcBtn('rc-close', 'Close')}</div>`);
 }
 
+function rcCancelled(kind) {
+  clearInterval(RC.clockTimer);
+  logJob(kind === 'restore' ? 'Erase & Restore' : 'Update iOS', false, 'Cancelled by user', RC.dev);
+  RC.view = { phase: 'cancelled', kind };
+  rcShell(`<h2 id="rc-title">Operation cancelled</h2><p>The computer-side ${kind === 'restore' ? 'restore' : 'update'} was stopped. If the ${rcWord()} is still in Recovery Mode, reconnect it and run Update or Restore again. Do not disconnect it while the Apple logo or progress bar is visible.</p><div class="rc-row">${rcBtn('rc-retry', 'Back', 'primary')}${rcBtn('rc-close', 'Close')}</div>`);
+}
+
+async function rcCancelWork() {
+  if (!RC.view || RC.view.phase !== 'work' || RC.cancelRequested) return;
+  RC.cancelRequested = true;
+  const button = rcBox().querySelector('[data-act="rc-cancel-work"]');
+  if (button) { button.disabled = true; button.textContent = 'Cancelling…'; }
+  const time = $('#rc-time');
+  if (time) time.textContent = 'Cancelling…';
+  try {
+    if (RC.operation === 'download') await native.fwCancel();
+    else if (RC.operation === 'restore') {
+      const stopped = await native.cancelTool();
+      if (!stopped && button) button.textContent = 'Finishing…';
+    }
+  } catch (e) {
+    RC.cancelRequested = false;
+    if (button) { button.disabled = false; button.textContent = 'Cancel operation'; }
+    if (time) rcPaint();
+    toast('Could not cancel the operation: ' + e.message);
+  }
+}
+
 function rcOpen(d) { RC.dev = d; rcAsk(); }
-function rcClose() { RC.view = null; RC.smooth = null; if (rcBox()) rcBox().innerHTML = ''; }
+function rcClose() { clearInterval(RC.clockTimer); RC.view = null; RC.operation = null; if (rcBox()) rcBox().innerHTML = ''; }
 
 function recoveryWatch() {
   const d = S.dev, inRecovery = !!d && d.mode === 'Recovery Mode', v = RC.view;
@@ -146,6 +197,7 @@ const RCACT = {
   'rc-restore': () => rcConfirm('restore'),
   'rc-back': rcAsk,
   'rc-go': rcStart,
+  'rc-cancel-work': rcCancelWork,
   'rc-retry': rcAsk,
   'rc-cancel': () => { if (RC.dev) RC.dismissed.add(rcKey(RC.dev)); rcClose(); go('home'); },
   'rc-close': () => { if (RC.dev) RC.dismissed.add(rcKey(RC.dev)); rcClose(); },
