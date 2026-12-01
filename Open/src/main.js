@@ -15,7 +15,7 @@ const STORE_WEB = 'https://apps.microsoft.com/store/detail/apple-devices-preview
 const LONG_RUNNING = new Set(['idevicerestore', 'idevicebackup2']);
 const children = new Set();
 const state = { backupDir: null, ipswPath: null };
-let win = null, updater = null, busy = false, fwAbort = null;
+let win = null, updater = null, busy = false, fwAbort = null, activeRestore = null;
 
 function log(message) {
   try {
@@ -83,14 +83,30 @@ ipcMain.handle('tool', (event, name, args) => new Promise(resolve => {
   let out = '', done = false;
   const child = spawn(exe, args, { cwd: BIN_DIR, windowsHide: true });
   children.add(child);
+  const operation = name === 'idevicerestore' ? { child, cancelled: false } : null;
+  if (operation) activeRestore = operation;
   const timer = setTimeout(() => child.kill(), 3 * 60 * 60 * 1000);
-  const finish = r => { if (done) return; done = true; clearTimeout(timer); children.delete(child); if (long) busy = false; log(`${name} exit ${r.ok}`); resolve(r); };
+  const finish = r => {
+    if (done) return;
+    done = true; clearTimeout(timer); children.delete(child);
+    if (activeRestore === operation) activeRestore = null;
+    if (long) busy = false;
+    if (operation && operation.cancelled) r = { ok: false, canceled: true, out: out.trim() };
+    log(`${name} exit ${r.ok}`);
+    resolve(r);
+  };
   const feed = chunk => { const t = chunk.toString(); out += t; if (win) win.webContents.send('tool-out', t); };
   child.stdout.on('data', feed);
   child.stderr.on('data', feed);
   child.on('error', err => finish({ ok: false, out: err.message }));
   child.on('close', code => finish({ ok: code === 0, out: out.trim() }));
 }));
+
+ipcMain.handle('tool-cancel', event => {
+  if (!trusted(event) || !activeRestore) return false;
+  activeRestore.cancelled = true;
+  try { return activeRestore.child.kill(); } catch (_) { return false; }
+});
 
 ipcMain.handle('pick-dir', async event => {
   if (!trusted(event)) return null;
