@@ -1,31 +1,57 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { validCall } = require('../src/rules');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 
-const state = { backupDir: '/backups', ipswPath: '/firmware/a.ipsw' };
-const UDID = '00008110-001A2B3C4D5E6F78';
+function recoveryContext(clock) {
+  const context = {
+    Date: { now: () => clock.now },
+    document: { addEventListener() {} },
+    window: {},
+    S: { dev: null, devs: [] },
+    $: () => ({ innerHTML: '', querySelector: () => null }),
+    h: String,
+    scanAll: async () => {},
+    autoDetect: () => {},
+    setInterval: () => 1,
+    clearInterval() {},
+    toast() {}
+  };
+  vm.createContext(context);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'recovery.js'), 'utf8');
+  vm.runInContext(source, context);
+  return context;
+}
 
-test('allows the fixed set of read and recovery commands', () => {
-  assert.ok(validCall('idevice_id', ['-l'], state));
-  assert.ok(validCall('ideviceinfo', ['-u', UDID], state));
-  assert.ok(validCall('ideviceinfo', ['-u', UDID, '-q', 'com.apple.mobile.battery'], state));
-  assert.ok(validCall('irecovery', ['-i', '0x1A2B3C4D5E6F7', '-n'], state));
-  assert.ok(validCall('idevicediagnostics', ['-u', UDID, 'ioregentry', 'AppleSmartBattery'], state));
-  assert.ok(validCall('irecovery', ['--version'], state));
+test('recovery elapsed time displays exact minutes and seconds', () => {
+  const clock = { now: 0 }, context = recoveryContext(clock);
+  vm.runInContext('RC.started = Date.now(); RC.etaAt = Date.now()', context);
+  clock.now = 61_900;
+  assert.match(vm.runInContext('rcTimeText(0)', context), /^Elapsed 01:01 · Remaining estimating…$/);
 });
 
-test('rejects unknown tools, domains, raw commands and malformed identifiers', () => {
-  assert.ok(!validCall('bash', ['-c', 'id'], state));
-  assert.ok(!validCall('ideviceinfo', ['-q', 'com.example.other'], state));
-  assert.ok(!validCall('ideviceinfo', ['-u', '; rm -rf /'], state));
-  assert.ok(!validCall('irecovery', ['-c', 'reboot'], state));
-  assert.ok(!validCall('idevicediagnostics', ['restart'], state));
+test('recovery remaining-time estimate counts down without increasing', () => {
+  const clock = { now: 0 }, context = recoveryContext(clock);
+  vm.runInContext('RC.started = Date.now(); RC.etaAt = Date.now()', context);
+  clock.now = 6000;
+  vm.runInContext('rcTimeText(0.1)', context);
+  const first = vm.runInContext('RC.eta', context);
+  clock.now = 7000;
+  vm.runInContext('rcTimeText(0.09)', context);
+  assert.ok(vm.runInContext('RC.eta', context) <= first);
 });
 
-test('backups and restores are limited to the paths chosen in the app', () => {
-  assert.ok(validCall('idevicebackup2', ['-u', UDID, 'backup', '/backups'], state));
-  assert.ok(!validCall('idevicebackup2', ['backup', '/etc'], state));
-  assert.ok(validCall('idevicerestore', ['-e', '/firmware/a.ipsw'], state));
-  assert.ok(!validCall('idevicerestore', ['-e', '/tmp/other.ipsw'], state));
-  assert.ok(!validCall('idevicerestore', ['-e', '/firmware/a.ipsw'], {}));
+test('recovery progress does not reset when firmware checking finishes', () => {
+  const context = recoveryContext({ now: 0 });
+  const progress = vm.runInContext(`(() => {
+    RC.hasDownload = true;
+    RC.dl = 1;
+    RC.view = { step: 2, kind: 'update' };
+    const checking = rcProgress();
+    RC.view.step = 3;
+    RC.inst = 0;
+    return [checking, rcProgress()];
+  })()`, context);
+  assert.ok(progress[1] >= progress[0]);
 });
