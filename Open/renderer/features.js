@@ -343,6 +343,7 @@ doRestore = async function (erase) {
   if (fw) { const path = await getFirmware(fw, d.product); if (!path) return; args.push(path); } else args.push('-l');
   const action = erase ? 'Erase & Restore' : 'Update iOS';
   const r = await live(erase ? 'Erase & Restore' : 'Updating iOS', 'idevicerestore', args);
+  if (r.canceled) { logJob(action, false, 'Cancelled by user', d); return result(false, '', 'Operation cancelled', 'The device may still be in Recovery Mode. Reconnect it and try again; do not disconnect while an Apple logo or progress bar is visible.'); }
   logJob(action, r.ok, (r.out || '').slice(-200), d);
   result(r.ok, 'Finished', 'Installation failed', r.out);
 };
