@@ -350,14 +350,17 @@ async function refreshBattery() {
   if (!window.native || document.hidden || batteryBusy) return;
   batteryBusy = true;
   try {
+    let changed = false;
     for (const o of S.devs) {
       if (o.mode !== 'Normal Mode' || !o.udid) continue;
       const r = await native.run('ideviceinfo', ['-u', o.udid, '-q', 'com.apple.mobile.battery']);
       if (!r.ok) continue;
       const k = kvParse(r.out), pct = parseInt(k.BatteryCurrentCapacity, 10);
-      if (Number.isFinite(pct)) o.battery = pct;
-      o.charging = String(k.BatteryIsCharging) === 'true';
+      if (Number.isFinite(pct) && o.battery !== pct) { o.battery = pct; changed = true; }
+      const charging = String(k.BatteryIsCharging) === 'true';
+      if (o.charging !== charging) { o.charging = charging; changed = true; }
     }
+    if (changed) render();
     paintBattery();
   } finally { batteryBusy = false; }
 }
@@ -370,7 +373,7 @@ async function refreshHealth() {
 // ---------- start-up ----------
 if (window.native) native.toolsStatus().then(t => { S.tools = t; render(); }).catch(() => {});
 setInterval(() => { if (!document.hidden) scanAll(); }, 2000);
-setInterval(refreshBattery, 4000);
+setInterval(refreshBattery, 2000);
 setInterval(refreshHealth, 300000);
 render();
 scanAll();
