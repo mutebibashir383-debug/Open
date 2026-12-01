@@ -51,7 +51,8 @@ async function readNormalMode(o, n) {
   if (!r.ok) return;
   applyLockdown(o, kvParse(r.out));
   const battery = /BatteryCurrentCapacity:\s*(\d+)/.exec((await n.run('ideviceinfo', [...target, '-q', 'com.apple.mobile.battery'])).out || '');
-  if (battery) o.battery = +battery[1];
+  const pct = battery ? Number(battery[1]) : null;
+  if (Number.isInteger(pct) && pct >= 0 && pct <= 100) o.battery = pct;
   const disk = kvParse((await n.run('ideviceinfo', [...target, '-q', 'com.apple.disk_usage'])).out);
   if (disk.TotalDiskCapacity) o.storage = { total: +disk.TotalDiskCapacity, free: +disk.TotalDataAvailable || 0 };
   const power = (await n.run('idevicediagnostics', [...target, 'ioregentry', 'AppleSmartBattery'])).out;
@@ -197,19 +198,21 @@ const detectBtn = () => S.dev
   ? '<button class="btn found" data-act="detect">Device detected</button>'
   : '<button class="btn missing" data-act="detect" data-tip="Scans USB for an Apple device">Detect Device</button>';
 
-function toolsBanner() {
-  const t = S.tools;
-  if (!window.native || !t || !t.missing.length) return '';
-  const none = !t.present.length;
-  return `<div class="card note"><b>${none ? 'Device tools are not installed in this copy of Open' : 'Some device tools are missing'}</b><p class="mut">Open can still detect devices, but ${none ? 'it cannot leave Recovery Mode, back up, update or restore without them' : 'some actions need ' + t.missing.map(h).join(', ')}. The installer built by the GitHub workflow includes them. When running from source, copy them into <code>resources/bin</code>.</p></div>`;
-}
-
 P.home = () => {
   const d = S.dev;
-  const facts = d ? [['Mode', h(d.mode)], ['Operating system', hasOs(d) ? h(d.ios) : ''], ['Chip', h(d.chip)], ['Serial number', h(d.serial)], ['Battery', d.battery != null ? batteryHtml(d) : '']].filter(x => x[1]) : [];
+  const facts = d ? [
+    ['Mode', h(d.mode)],
+    ['Operating system', hasOs(d) ? h(d.ios) : ''],
+    ['Chip', h(d.chip)],
+    ['Serial number', h(d.serial)],
+    ['Battery', d.mode === 'Normal Mode' && d.battery != null ? batteryHtml(d) : ''],
+    ['Battery health (estimated)', d.mode === 'Normal Mode' && d.health != null ? d.health + '%' : ''],
+    ['Charge cycles', d.mode === 'Normal Mode' && d.cycles != null ? d.cycles : ''],
+    ['Battery capacity', d.mode === 'Normal Mode' && d.maxCap > 0 && d.designCap > 500 ? d.maxCap + ' mAh now · ' + d.designCap + ' mAh design' : '']
+  ].filter(x => x[1]) : [];
   const usb = `<svg viewBox="0 0 24 24" width="54" height="54" aria-hidden="true" style="stroke:var(--or);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round">${I.usb}</svg>`;
   const cards = [['enter', 'Enter Recovery Mode', 'Step-by-step, model-specific button guide.'], ['exit', 'Exit Recovery Mode', 'Verify your device and attempt a supported exit.'], ['repair', 'iOS System Repair', 'Diagnose Apple logo, boot loop and update issues.']].filter(c => !(d && d.mode === 'Recovery Mode') || c[0] === 'exit');
-  return `<div class="fade"><h1>Welcome to Open</h1><p class="mut">Your intelligent iPhone recovery and system repair assistant.</p>${toolsBanner()}
+  return `<div class="fade"><h1>Welcome to Open</h1><p class="mut">Your intelligent iPhone recovery and system repair assistant.</p>
 <div class="card" style="margin:22px 0">${pill()}<h2 class="devname">${d ? h(d.model) : 'No device detected'}</h2>${d && d.mode === 'Normal Mode' && !d.product ? '<p class="mut">Unlock the device and tap Trust so Open can read its model and details.</p>' : ''}
 ${d ? `<table class="facts">${facts.map(f => `<tr><td>${h(f[0])}</td><td>${f[1]}</td></tr>`).join('')}</table>` : `<div class="usb" style="margin:10px 0">${usb}</div><p class="mut">Connect your iPhone to begin.</p>`}
 <div class="row">${detectBtn()}</div><p class="mut" style="font-size:14px">Engine: ${Engine.name}</p></div>
@@ -356,7 +359,7 @@ async function refreshBattery() {
       const r = await native.run('ideviceinfo', ['-u', o.udid, '-q', 'com.apple.mobile.battery']);
       if (!r.ok) continue;
       const k = kvParse(r.out), pct = parseInt(k.BatteryCurrentCapacity, 10);
-      if (Number.isFinite(pct) && o.battery !== pct) { o.battery = pct; changed = true; }
+      if (Number.isInteger(pct) && pct >= 0 && pct <= 100 && o.battery !== pct) { o.battery = pct; changed = true; }
       const charging = String(k.BatteryIsCharging) === 'true';
       if (o.charging !== charging) { o.charging = charging; changed = true; }
     }
@@ -374,6 +377,6 @@ async function refreshHealth() {
 if (window.native) native.toolsStatus().then(t => { S.tools = t; render(); }).catch(() => {});
 setInterval(() => { if (!document.hidden) scanAll(); }, 2000);
 setInterval(refreshBattery, 2000);
-setInterval(refreshHealth, 300000);
+setInterval(refreshHealth, 60000);
 render();
 scanAll();
