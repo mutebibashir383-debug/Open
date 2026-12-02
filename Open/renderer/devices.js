@@ -159,32 +159,6 @@ checkDriver = async function (mode = 'poll') {
 };
 
 // ---------- Recovery Mode exit ----------
-function waitForRecoveryExit(ecid, ms) {
-  return new Promise(resolve => {
-    let done = false, polling = false, misses = 0, poll = null, timer = null;
-    const finish = v => {
-      if (done) return;
-      done = true; clearInterval(poll); clearTimeout(timer);
-      resolve(v);
-    };
-    const check = async () => {
-      if (done || polling) return;
-      polling = true;
-      try {
-        const r = await native.run('irecovery', [...ecid, '-q']);
-        if (r.missing) return finish(false);
-        misses = r.ok ? 0 : misses + 1;
-        if (misses >= 5) finish(true);
-      } catch (e) {
-        misses = 0;
-      } finally { polling = false; }
-    };
-    poll = setInterval(check, 1000);
-    timer = setTimeout(() => finish(false), ms);
-    check();
-  });
-}
-
 Engine.exitRecovery = async function () {
   const d = S.dev;
   if (!d) throw new Error('No device connected.');
@@ -193,10 +167,17 @@ Engine.exitRecovery = async function () {
   if (!window.native) throw new Error('Leaving Recovery Mode needs the Open desktop app.');
   const ecid = d.ecid ? ['-i', '0x' + d.ecid.replace(/^0x/i, '')] : [];
   if (!ecid.length && S.devs.length > 1) throw new Error('Disconnect other Apple devices so Open can identify which one to leave Recovery Mode.');
+  const status = await native.run('irecovery', [...ecid, '-q']);
+  if (status.missing) throw new Error('The device tool irecovery is missing from this copy of Open, so it cannot restart the device. Install the Open installer built by GitHub (it includes the tool), or copy the tools into resources/bin.');
+  if (!status.ok) {
+    const normal = await native.muxDevices();
+    if (S.devs.length === 1 && normal.ok && normal.devices.length === 1) return true;
+    throw new Error('Open can no longer reach this device in Recovery Mode. It may already have restarted; use Detect Device on Home to confirm its current mode, then try again only if it is still in Recovery Mode.');
+  }
   const r = await native.run('irecovery', [...ecid, '-n']);
   if (r.missing) throw new Error('The device tool irecovery is missing from this copy of Open, so it cannot restart the device. Install the Open installer built by GitHub (it includes the tool), or copy the tools into resources/bin.');
   if (!r.ok) throw new Error('The device tool reported an error: ' + (r.out || 'unknown') + '. Try another cable or USB port.');
-  if (!(await waitForRecoveryExit(ecid, 60000))) throw new Error('The restart command was accepted, but Open still detected the device in Recovery Mode for 60 seconds. Check the cable and Apple USB driver, then try again.');
+  if (!(await waitForRecoveryExit(native, ecid, 60000))) throw new Error('The restart command was accepted, but Open still detected the device in Recovery Mode for 60 seconds. Check the cable and Apple USB driver, then try again.');
   return true;
 };
 exitGo = async function () { await exitRun(); };
