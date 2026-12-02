@@ -39,6 +39,8 @@ pre{font-weight:500}
 .rc-btn:disabled{opacity:.65;cursor:wait}
 .rc-bar{height:14px;border-radius:9px;background:rgba(255,255,255,.18);overflow:hidden;margin:14px 0 8px}
 .rc-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#8B5CF6,#FF8A57);transition:width .35s}
+.rc-bar.indeterminate i{width:35%!important;animation:rc-progress 1.2s ease-in-out infinite alternate}
+@keyframes rc-progress{from{transform:translateX(-75%)}to{transform:translateX(215%)}}
 .rc-time{font-size:18px!important;font-weight:800!important}
 .rc-steps{list-style:none;padding:0;margin:16px 0}
 .rc-steps li{font-size:17px;font-weight:700;padding:7px 0 7px 32px;position:relative;color:#C9C3E6}
