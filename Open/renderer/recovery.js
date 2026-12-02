@@ -58,7 +58,8 @@ function rcTimeText(p) {
     const estimate = Math.ceil(elapsed * (1 - p) / p);
     RC.eta = RC.eta === null ? estimate : Math.min(RC.eta, estimate);
   }
-  return `Elapsed ${rcDuration(elapsed)} · Remaining ${RC.eta === null ? 'estimating…' : `~${rcDuration(RC.eta)}`}`;
+  const remaining = RC.eta === null ? 'estimating…' : RC.eta === 0 ? 'estimate exceeded; still working' : `~${rcDuration(RC.eta)}`;
+  return `Elapsed ${rcDuration(elapsed)} · Remaining ${remaining}`;
 }
 
 function rcProgress() {
@@ -133,7 +134,7 @@ async function rcStart() {
     const r = await native.run('idevicerestore', args);
     RC.operation = null;
     if (r.missing) throw new Error('The restore tool is missing from this copy of Open. Use the installer built by GitHub, which includes it.');
-    if (!r.ok) throw new Error(r.out ? r.out.slice(-400) : 'The restore tool stopped before it finished.');
+    if (!r.ok) throw new Error(r.out ? r.out.slice(-1200) : r.code != null ? `The restore tool stopped with exit code ${r.code}.` : 'The restore tool stopped before it finished.');
     clearInterval(RC.clockTimer);
     RC.view = { phase: 'done', kind };
     logJob(job, true, 'iOS ' + (fw ? fw.version : 'latest'), d);
