@@ -48,7 +48,7 @@ Open is currently free to use: there is no license check, trial or payment code 
 ## Device tools
 Detecting devices and reading Normal Mode details (model, iOS version) use Apple's own service and need no extra tools. Leaving Recovery Mode, backups, updates, restores, battery details and crash logs use the libimobiledevice tools in `resources/bin`. The GitHub workflow bundles them into the installers. When you run `npm start` from source, copy them into `resources/bin` first; the Home page shows a notice while any are missing.
 
-Update and restore durations depend on the firmware download, USB connection and device. Progress screens show exact elapsed time; the Recovery Mode screen also shows an estimated remaining time. No app can safely promise a 10–20 minute completion or stop a restore at that limit. Cancelling stops the computer-side restore process and may leave the device in Recovery Mode.
+Update and restore durations depend on the firmware download, USB connection and device. The Recovery Mode screen shows exact elapsed time and estimates only a phase when real download bytes or restore-tool progress are available; otherwise it says “estimating” rather than inventing a countdown. No app can safely promise a 10–20 minute completion or stop a restore at that limit. Cancelling stops the computer-side restore process and may leave the device in Recovery Mode.
 
 ## Support form
 The Help page has a message form. Until you set `contactUrl` in `renderer/config.js`, it offers an email chooser (email app, Gmail, Outlook, copy). To receive messages straight to your inbox, create a free form at formspree.io (or web3forms.com), paste its endpoint into `contactUrl` (and the access key into `contactKey` for Web3Forms), and rebuild.
