@@ -159,21 +159,29 @@ checkDriver = async function (mode = 'poll') {
 };
 
 // ---------- Recovery Mode exit ----------
-function waitForRemoval(dev, ms) {
+function waitForRecoveryExit(ecid, ms) {
   return new Promise(resolve => {
-    let done = false, poll = null, timer = null;
-    const onGone = e => { if (e.device === dev.handle) finish(true); };
+    let done = false, polling = false, misses = 0, poll = null, timer = null;
     const finish = v => {
       if (done) return;
       done = true; clearInterval(poll); clearTimeout(timer);
-      if (navigator.usb) navigator.usb.removeEventListener('disconnect', onGone);
       resolve(v);
     };
-    if (navigator.usb) navigator.usb.addEventListener('disconnect', onGone);
-    poll = setInterval(async () => {
-      try { if (!(await navigator.usb.getDevices()).includes(dev.handle)) finish(true); } catch (e) { /* keep waiting */ }
-    }, 300);
+    const check = async () => {
+      if (done || polling) return;
+      polling = true;
+      try {
+        const r = await native.run('irecovery', [...ecid, '-q']);
+        if (r.missing) return finish(false);
+        misses = r.ok ? 0 : misses + 1;
+        if (misses >= 5) finish(true);
+      } catch (e) {
+        misses = 0;
+      } finally { polling = false; }
+    };
+    poll = setInterval(check, 1000);
     timer = setTimeout(() => finish(false), ms);
+    check();
   });
 }
 
@@ -184,11 +192,11 @@ Engine.exitRecovery = async function () {
   if (d.mode !== 'Recovery Mode') throw new Error('The device is not in Recovery Mode.');
   if (!window.native) throw new Error('Leaving Recovery Mode needs the Open desktop app.');
   const ecid = d.ecid ? ['-i', '0x' + d.ecid.replace(/^0x/i, '')] : [];
-  const gone = waitForRemoval(d, 8000);
+  if (!ecid.length && S.devs.length > 1) throw new Error('Disconnect other Apple devices so Open can identify which one to leave Recovery Mode.');
   const r = await native.run('irecovery', [...ecid, '-n']);
   if (r.missing) throw new Error('The device tool irecovery is missing from this copy of Open, so it cannot restart the device. Install the Open installer built by GitHub (it includes the tool), or copy the tools into resources/bin.');
   if (!r.ok) throw new Error('The device tool reported an error: ' + (r.out || 'unknown') + '. Try another cable or USB port.');
-  if (!(await gone)) throw new Error('The restart command was accepted but the device did not leave Recovery Mode. Try again, or hold the buttons to force a restart.');
+  if (!(await waitForRecoveryExit(ecid, 60000))) throw new Error('The restart command was accepted, but Open still detected the device in Recovery Mode for 60 seconds. Check the cable and Apple USB driver, then try again.');
   return true;
 };
 exitGo = async function () { await exitRun(); };
