@@ -21,6 +21,8 @@ NAV.splice(6, 0, ['jobs', 'Jobs & Reports']);
 const ERRORS = [
   { codes: ['9'], t: 'Connection lost during update or restore', c: 'The USB link dropped or the device could not be reached. This is usually a cable, port or driver problem.',
     s: ['Use an original or certified data cable, plugged straight into the computer (no hub).', 'Try another USB port, then restart the computer and the device.', 'On Windows, update Apple Devices or iTunes.', 'Try another computer. If it fails the same way, restore from DFU Mode.'] },
+  { codes: ['IBEC'], t: 'Restore handoff failed', c: 'The restore tool sent iBEC, but the iPhone did not disconnect to continue. Open could not complete the handoff to the restore environment.',
+    s: ['Reconnect with a certified data cable directly to another USB port (no hub).', 'Close Apple Devices, iTunes and other phone-management apps, then restart the computer.', 'If it repeats on another cable and port, try Apple Devices or Finder, or have the phone checked for a hardware or USB issue.'] },
   { codes: ['14'], t: 'File or USB problem', c: 'The firmware file could not be read, or the USB link is unreliable.',
     s: ['Change the cable and port.', 'Let Open download the firmware again; it verifies the file.', 'Pause security software during the restore.', 'Try another computer.'] },
   { codes: ['1015'], t: 'Older iOS is not allowed', c: 'Going back to that older iOS is not allowed, usually because Apple no longer signs it.',
@@ -39,6 +41,7 @@ const ERRORS = [
 ];
 const ERR_PATTERNS = [
   [/unable to (get|request).{0,30}(tss|shsh|ticket)|tss request failed/i, '3194'],
+  [/device did not disconnect|invalid iBEC/i, 'IBEC'],
   [/no device found|unable to find device|waiting for device/i, '9'],
   [/asr|unable to connect|send(ing)? .{0,20}fail/i, '4013'],
   [/no space|not enough (free )?space|disk full/i, 'SPACE'],
