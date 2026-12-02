@@ -93,7 +93,10 @@ ipcMain.handle('tool', (event, name, args) => new Promise(resolve => {
     if (long) busy = false;
     if (operation && operation.cancelled) r = { ok: false, canceled: true, out: out.trim() };
     const diagnostics = name === 'idevicerestore' && !r.ok && out.trim()
-      ? ` output=${JSON.stringify(out.trim().slice(-1200).replace(/\b(?:0x)?[0-9a-f]{8,40}\b/gi, '[device-id]'))}`
+      ? ` output=${JSON.stringify(out.trim().slice(-1200)
+        .replace(/\b(?:0x)?[0-9a-f]{8,40}\b/gi, '[device-id]')
+        .replace(/\b(serial(?: number)? is\s+)[A-Z0-9-]{8,}\b/gi, '$1[redacted]')
+        .replace(/'[^'\r\n]*[A-Z]:\\[^'\r\n]*'/gi, "'[path]'"))}`
       : '';
     log(`${name} exit ${r.ok}${r.code == null ? '' : ` code=${r.code}`}${diagnostics}`);
     resolve(r);
