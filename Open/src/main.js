@@ -92,14 +92,17 @@ ipcMain.handle('tool', (event, name, args) => new Promise(resolve => {
     if (activeRestore === operation) activeRestore = null;
     if (long) busy = false;
     if (operation && operation.cancelled) r = { ok: false, canceled: true, out: out.trim() };
-    log(`${name} exit ${r.ok}`);
+    const diagnostics = name === 'idevicerestore' && !r.ok && out.trim()
+      ? ` output=${JSON.stringify(out.trim().slice(-1200).replace(/\b(?:0x)?[0-9a-f]{8,40}\b/gi, '[device-id]'))}`
+      : '';
+    log(`${name} exit ${r.ok}${r.code == null ? '' : ` code=${r.code}`}${diagnostics}`);
     resolve(r);
   };
   const feed = chunk => { const t = chunk.toString(); out += t; if (win) win.webContents.send('tool-out', t); };
   child.stdout.on('data', feed);
   child.stderr.on('data', feed);
   child.on('error', err => finish({ ok: false, out: err.message }));
-  child.on('close', code => finish({ ok: code === 0, out: out.trim() }));
+  child.on('close', code => finish({ ok: code === 0, out: out.trim(), code }));
 }));
 
 ipcMain.handle('tool-cancel', event => {
