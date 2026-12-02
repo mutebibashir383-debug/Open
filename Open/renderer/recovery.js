@@ -1,7 +1,33 @@
 // Recovery Mode prompt. When the selected device is found in Recovery Mode, offer to update
 // or restore it, then show progress and the time remaining while the work runs.
 
-const RC = { dev: null, view: null, dismissed: new Set(), started: 0, eta: null, etaAt: 0, clockTimer: null, operation: null, cancelRequested: false, dl: 0, inst: 0, hasDownload: false };
+function waitForRecoveryExit(native, ecid, ms, pollMs = 1000) {
+  return new Promise(resolve => {
+    let done = false, checking = false, misses = 0, pollTimer = null, timeout = null;
+    const finish = value => {
+      if (done) return;
+      done = true; clearTimeout(pollTimer); clearTimeout(timeout);
+      resolve(value);
+    };
+    const check = async () => {
+      if (done || checking) return;
+      checking = true;
+      try {
+        const r = await native.run('irecovery', [...ecid, '-q']);
+        if (r.missing) return finish(false);
+        misses = r.ok ? 0 : misses + 1;
+        if (misses >= 2) return finish(true);
+      } catch (e) {
+        misses = 0;
+      } finally { checking = false; }
+      if (!done) pollTimer = setTimeout(check, pollMs);
+    };
+    timeout = setTimeout(() => finish(false), ms);
+    check();
+  });
+}
+
+const RC = { dev: null, view: null, dismissed: new Set(), started: 0, eta: null, etaAt: 0, downloadStarted: 0, installStarted: 0, clockTimer: null, operation: null, cancelRequested: false, dl: 0, inst: 0, hasDownload: false };
 const rcKey = d => d.ecid || d.udid || d.serial || 'device';
 const rcBox = () => $('#rcpop');
 const rcWord = () => (RC.dev && /^iPad/.test(RC.dev.product || '')) ? 'iPad' : (RC.dev && /^iPod/.test(RC.dev.product || '')) ? 'iPod' : 'iPhone';
@@ -49,25 +75,37 @@ function rcDuration(seconds) {
     : `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 
-function rcTimeText(p) {
+function rcTimeText() {
   const now = Date.now(), elapsed = (now - RC.started) / 1000;
+  const phase = RC.operation === 'download' ? 'download'
+    : RC.operation === 'restore' ? (RC.view.kind === 'restore' ? 'restore' : 'update')
+      : '';
+  const progress = phase === 'download' ? RC.dl : phase ? RC.inst : null;
+  const phaseStarted = phase === 'download' ? RC.downloadStarted : RC.installStarted;
+  const phaseElapsed = phase ? (now - phaseStarted) / 1000 : 0;
+  if (!phase) { RC.eta = null; RC.etaAt = now; }
   const wholeSeconds = Math.floor((now - RC.etaAt) / 1000);
   if (RC.eta !== null && wholeSeconds > 0) RC.eta = Math.max(0, RC.eta - wholeSeconds);
   if (wholeSeconds > 0) RC.etaAt += wholeSeconds * 1000;
-  if (p >= 0.03 && elapsed > 5) {
-    const estimate = Math.ceil(elapsed * (1 - p) / p);
+  if (phase && progress >= 0.03 && phaseElapsed > 5) {
+    const estimate = Math.ceil(phaseElapsed * (1 - progress) / progress);
     RC.eta = RC.eta === null ? estimate : Math.min(RC.eta, estimate);
   }
-  const remaining = RC.eta === null ? 'estimating…' : RC.eta === 0 ? 'estimate exceeded; still working' : `~${rcDuration(RC.eta)}`;
+  const phaseLabel = phase === 'download' ? 'download' : phase ? `${phase} phase` : '';
+  const remaining = !phase ? 'estimating…'
+    : RC.eta === null ? `${phaseLabel} estimating…`
+      : RC.eta === 0 ? `${phaseLabel} estimate exceeded; still working`
+        : `${phaseLabel} ~${rcDuration(RC.eta)}`;
   return `Elapsed ${rcDuration(elapsed)} · Remaining ${remaining}`;
 }
 
 function rcProgress() {
-  const v = RC.view, base = RC.hasDownload ? 0.4 : 0;
-  if (v.step === 0) return 0;
-  if (v.step === 1) return RC.hasDownload ? 0.35 * RC.dl : 0;
-  if (v.step === 2) return 0.4;
-  return base + (1 - base) * Math.min(0.97, RC.inst);
+  const v = RC.view;
+  if (v.step === 1) return Math.max(0, Math.min(1, RC.dl));
+  if (v.step === 2) return 1;
+  if (v.step === 3) return RC.inst > 0 ? RC.inst : null;
+  if (v.step === 4) return 1;
+  return null;
 }
 
 function rcSteps() {
@@ -81,12 +119,15 @@ function rcSteps() {
 function rcPaint() {
   const v = RC.view;
   if (!v || v.phase !== 'work') return;
-  const p = rcProgress(), pct = Math.round(p * 100);
+  const p = rcProgress(), pct = p === null ? null : Math.round(p * 100);
   const fill = $('#rc-fill'), time = $('#rc-time'), steps = $('#rc-steps'), ver = $('#rc-ver');
   const bar = $('#rc-bar');
-  if (fill) fill.style.width = pct + '%';
-  if (bar) bar.setAttribute('aria-valuenow', pct);
-  if (time) time.textContent = rcTimeText(p);
+  if (fill) fill.style.width = pct === null ? '35%' : pct + '%';
+  if (bar) {
+    if (pct === null) { bar.classList.add('indeterminate'); bar.removeAttribute('aria-valuenow'); }
+    else { bar.classList.remove('indeterminate'); bar.setAttribute('aria-valuenow', pct); }
+  }
+  if (time) time.textContent = rcTimeText();
   if (steps) steps.innerHTML = rcSteps();
   if (ver && v.version) ver.textContent = v.version;
 }
@@ -97,9 +138,9 @@ async function rcStart() {
   if (S.devs.length > 1) return rcFail(kind, 'More than one device is connected. Disconnect the others, then try again.');
   if (!window.native) return rcFail(kind, 'Updating and restoring need the Open desktop app.');
   RC.view = { phase: 'work', kind, step: 0, version: '' };
-  RC.started = Date.now(); RC.dl = 0; RC.inst = 0; RC.hasDownload = false;
+  RC.started = Date.now(); RC.downloadStarted = 0; RC.installStarted = 0; RC.dl = 0; RC.inst = 0; RC.hasDownload = false;
   RC.cancelRequested = false; RC.operation = null; RC.eta = null;
-  rcShell(`<h2 id="rc-title">${restore ? 'Restoring' : 'Updating'} “${rcName()}”</h2><p class="rc-sub">iOS <span id="rc-ver">…</span></p><div class="rc-bar" id="rc-bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="rc-fill"></i></div><p class="rc-time" id="rc-time">Elapsed 00:00 · Remaining estimating…</p><ol class="rc-steps" id="rc-steps"></ol><p class="rc-note">Keep the ${rcWord()} connected. Remaining time is an estimate and can vary with the download, USB connection, and Apple’s restore process. Cancelling during a flash may leave the device in Recovery Mode.</p><div class="rc-row">${rcBtn('rc-cancel-work', 'Cancel operation')}</div>`);
+  rcShell(`<h2 id="rc-title">${restore ? 'Restoring' : 'Updating'} “${rcName()}”</h2><p class="rc-sub">iOS <span id="rc-ver">…</span></p><div class="rc-bar" id="rc-bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="rc-fill"></i></div><p class="rc-time" id="rc-time">Elapsed 00:00 · Remaining estimating…</p><ol class="rc-steps" id="rc-steps"></ol><p class="rc-note">Keep the ${rcWord()} connected. The remaining estimate uses actual download bytes or progress reported by the restore tool; if no reliable progress is available, Open shows “estimating” rather than inventing a countdown. Cancelling during a flash may leave the device in Recovery Mode.</p><div class="rc-row">${rcBtn('rc-cancel-work', 'Cancel operation')}</div>`);
   RC.etaAt = Date.now();
   clearInterval(RC.clockTimer);
   RC.clockTimer = setInterval(rcPaint, 1000);
@@ -115,24 +156,25 @@ async function rcStart() {
     let ipsw = null;
     if (fw) {
       native.onFwProgress(p => { if (p.total) { RC.dl = p.got / p.total; rcPaint(); } });
-      RC.hasDownload = true; RC.view.step = 1; RC.operation = 'download'; rcPaint();
+      RC.hasDownload = true; RC.view.step = 1; RC.operation = 'download';
+      RC.downloadStarted = Date.now(); RC.eta = null; RC.etaAt = RC.downloadStarted; rcPaint();
       const got = await native.fwDownload({ url: fw.url, sha1: fw.sha1, size: fw.filesize, name: d.product + '_' + fw.version + '_' + fw.buildid + '.ipsw' });
-      RC.operation = null;
+      RC.operation = null; RC.eta = null; RC.etaAt = Date.now();
       if (RC.cancelRequested) throw new Error('Operation cancelled by user.');
       if (!got.ok) throw new Error(got.message || 'The download did not finish.');
       RC.dl = 1;
       ipsw = got.path; RC.view.step = 2; rcPaint();
     }
-    RC.view.step = 3; rcPaint();
+    RC.view.step = 3; RC.operation = 'restore'; RC.installStarted = Date.now();
+    RC.inst = 0; RC.eta = null; RC.etaAt = RC.installStarted; rcPaint();
     native.onOutput(text => {
       const hit = [...text.matchAll(/(\d{1,3})(?:\.\d+)?\s*%/g)].pop();
       if (hit) { RC.inst = Math.max(RC.inst, Math.min(100, +hit[1]) / 100); rcPaint(); }
     });
     const args = [...(restore ? ['-e'] : []), ...(ipsw ? [ipsw] : ['-l'])];
     if (RC.cancelRequested) throw new Error('Operation cancelled by user.');
-    RC.operation = 'restore';
     const r = await native.run('idevicerestore', args);
-    RC.operation = null;
+    RC.operation = null; RC.eta = null; RC.etaAt = Date.now();
     if (r.missing) throw new Error('The restore tool is missing from this copy of Open. Use the installer built by GitHub, which includes it.');
     if (!r.ok) throw new Error(r.out ? r.out.slice(-1200) : r.code != null ? `The restore tool stopped with exit code ${r.code}.` : 'The restore tool stopped before it finished.');
     clearInterval(RC.clockTimer);
@@ -140,7 +182,7 @@ async function rcStart() {
     logJob(job, true, 'iOS ' + (fw ? fw.version : 'latest'), d);
     rcShell(`<h2 id="rc-title">${restore ? 'Restore' : 'Update'} finished</h2><p>The ${rcWord()} is restarting with iOS ${h(fw ? fw.version : 'the newest version')}. Leave it connected until it shows the Hello screen or the lock screen. A long Apple logo screen during the first start is normal.</p><div class="rc-row">${rcBtn('rc-done', 'Done', 'primary')}</div>`);
   } catch (e) {
-    RC.operation = null;
+    RC.operation = null; RC.eta = null;
     if (RC.cancelRequested) rcCancelled(kind);
     else {
       logJob(job, false, e.message, d);
